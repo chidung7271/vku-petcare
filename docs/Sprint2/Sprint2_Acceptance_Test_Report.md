@@ -29,3 +29,4 @@
 ## 2. KẾT LUẬN & ĐÁNH GIÁ SPRINT 2
 - **Tổng số Story Points hoàn thành:** 21 / 21 SP (100% hoàn tất)
 - **Tình trạng nghiệm thu:** Đủ điều kiện bấm **"Complete Sprint"** trên Jira và chuyển giao mã nguồn.
+

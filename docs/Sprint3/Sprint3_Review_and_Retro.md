@@ -67,7 +67,7 @@
 1. **Chất lượng kỹ thuật vượt trội:** Tích hợp thành công cả AI Gemini thực tế lẫn tầng an toàn y khoa, giải quyết trọn vẹn bài toán then chốt của đề tài.
 2. **Quy trình kiểm thử nghiêm ngặt:** Toàn bộ 5 User Stories đều có kịch bản Acceptance Criteria định lượng và bộ Unit Test tự động bao phủ đầy đủ các ca ngoại lệ.
 3. **Phối hợp nhóm nhịp nhàng:** Cả 5 thành viên đều hoàn thành đúng định mức Story Points của mình, không còn hiện tượng dồn việc vào những ngày cuối.
-4. **Hạ tầng CI/CD phát huy tối đa công năng:** Mã nguồn sau khi merge tự động trigger build và deploy ổn định trên Vercel và Railway mà không cần can thiệp thủ công.
+4. **Hạ tầng CI/CD phát huy tối đa công năng:** Mã nguồn sau khi merge tự động trigger build và deploy ổn định trên Vercel (`https://petcare.chidung7271.id.vn` / `https://petcare-frontend-ehu17pp8x-student-dung.vercel.app`) và Railway Container (`https://petcare-backend-production-a0a9db85.up.railway.app/api/v1`) mà không cần can thiệp thủ công.
 
 ### ⚠️ Điểm cần lưu ý & cải thiện (What could be improved):
 1. **Kiểm soát dung lượng lưu trữ ảnh:** Việc tải ảnh cân nặng và avatar thú cưng cần tích hợp giải pháp nén ảnh WebP trên client trước khi upload để tiết kiệm băng thông và dung lượng cloud storage.
@@ -77,3 +77,4 @@
 1. **Đóng băng mã nguồn (Code Freeze):** Không bổ sung thêm tính năng mới; tập trung 100% nguồn lực vào kiểm thử hồi quy (Regression Testing) và diễn tập kịch bản Live Demo.
 2. **Hoàn thiện Gói bằng chứng Quản trị (Evidence Package):** Tổng hợp đầy đủ 8 file chuẩn mực (Final Report, Charter, WBS, Risk Register Excel, Retrospectives, CR-01, UAT Sign-off, Slide Deck) lên thư mục Google Drive.
 3. **Chuẩn bị môi trường Demo dự phòng (Backup Plan):** Dựng sẵn bản demo chạy trên local container phòng trường hợp mạng Wi-Fi tại hội đồng bảo vệ bị gián đoạn.
+

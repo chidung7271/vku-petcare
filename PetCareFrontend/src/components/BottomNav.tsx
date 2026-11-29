@@ -264,10 +264,12 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         .more-menu-content {
           width: 100%;
           max-width: var(--max-app-width);
+          max-height: calc(100dvh - 60px);
+          overflow-y: auto;
           background: var(--bg-card);
           border-top-left-radius: var(--radius-xl);
           border-top-right-radius: var(--radius-xl);
-          padding: 20px 18px calc(var(--nav-height) + 20px);
+          padding: 20px 18px calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 32px);
           box-shadow: var(--shadow-xl);
           border-top: 1px solid var(--border-color);
         }

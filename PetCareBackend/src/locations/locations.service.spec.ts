@@ -11,11 +11,15 @@ describe('LocationsService (WBS 2.2.2 Google Places & Distance)', () => {
   let service: LocationsService;
 
   const mockLocationModel = {
-    find: jest.fn(),
+    find: jest.fn().mockReturnValue({
+      exec: jest.fn().mockResolvedValue([]),
+    }),
   };
 
   const mockFavoriteModel = {
-    find: jest.fn(),
+    find: jest.fn().mockReturnValue({
+      exec: jest.fn().mockResolvedValue([]),
+    }),
   };
 
   const mockConfigService = {
