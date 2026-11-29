@@ -4,6 +4,15 @@ Dự án ứng dụng hỗ trợ chăm sóc thú cưng toàn diện dành cho ng
 
 ---
 
+## 🌐 Môi Trường Triển Khai Thực Tế (Live Production Deployments)
+- **Frontend PWA (Tên miền chính thức):** [https://petcare.chidung7271.id.vn](https://petcare.chidung7271.id.vn)
+- **Frontend PWA (Vercel Edge Cloud):** [https://petcare-frontend-ehu17pp8x-student-dung.vercel.app](https://petcare-frontend-ehu17pp8x-student-dung.vercel.app)
+- **Backend REST API (Railway Cloud):** [https://petcare-backend-production-a0a9db85.up.railway.app/api/v1](https://petcare-backend-production-a0a9db85.up.railway.app/api/v1)
+- **Interactive Swagger API Docs:** [https://petcare-backend-production-a0a9db85.up.railway.app/api/docs](https://petcare-backend-production-a0a9db85.up.railway.app/api/docs)
+- **Thư Mục Bằng Chứng Quản Trị Đồ Án (Google Drive - ReportQTDAPM):** [ReportQTDAPM](https://drive.google.com/drive/folders/1gZZlD7HJMYS4TEOtfOnXqTbv28u0hesP?usp=sharing)
+
+---
+
 ## 🏗️ Cấu Trúc Dự Án (Project Structure)
 
 Dự án được tổ chức theo mô hình tách biệt rõ ràng giữa Backend và Frontend:
