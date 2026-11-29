@@ -1,0 +1,63 @@
+name: PetCare Release & Versioning CD
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-release:
+    name: Verify Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'PetCareBackend/package-lock.json'
+
+      - name: Backend Test & Build
+        working-directory: PetCareBackend
+        run: |
+          npm ci
+          npx jest --runInBand
+          npm run build
+
+      - name: Frontend TypeCheck & Build
+        working-directory: PetCareFrontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Package production build archive
+        run: |
+          tar -czf "petcare-${{ github.ref_name }}-build.tar.gz" \
+            PetCareBackend/dist \
+            PetCareBackend/package.json \
+            PetCareBackend/Dockerfile \
+            PetCareFrontend/dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == v0.* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "$TAG" \
+            "petcare-${TAG}-build.tar.gz" \
+            --title "PetCare Assistant ${TAG}" \
+            --generate-notes \
+            $PRERELEASE_FLAG
