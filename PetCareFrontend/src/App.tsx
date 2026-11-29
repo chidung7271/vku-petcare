@@ -2,12 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { 
   Pet, 
   HealthRecord, 
+  HealthRecordType,
   WeightRecord, 
   PetPhoto, 
   Reminder, 
   ReminderType,
+  ReminderPriority,
+  RepeatFrequency,
   LostPetReport, 
   CommunityPost, 
+  PostComment,
+  PetSpecies,
+  PetGender,
   UserProfile 
 } from './types';
 import { storage } from './services/storage';
@@ -15,9 +21,10 @@ import { Header } from './components/Header';
 import { BottomNav, MainTab } from './components/BottomNav';
 import { Toast, ToastMessage } from './components/Toast';
 import { OnboardingModal } from './components/OnboardingModal';
-import { AddPetModal, AddWeightModal, AddPhotoModal } from './components/QuickActionModals';
+import { AddPetModal, AddWeightModal, AddPhotoModal, GrowthMilestoneInput } from './components/QuickActionModals';
 import { AuthModal } from './components/AuthModal';
 import { apiClient } from './services/apiClient';
+import { notificationService } from './services/notificationService';
 
 // Views
 import { HomeView } from './views/HomeView';
@@ -72,7 +79,12 @@ export const App: React.FC = () => {
   const [isAddPetModalOpen, setIsAddPetModalOpen] = useState(false);
   const [isAddWeightModalOpen, setIsAddWeightModalOpen] = useState(false);
   const [isAddPhotoModalOpen, setIsAddPhotoModalOpen] = useState(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(() => {
+    const token = localStorage.getItem('petcare_access_token');
+    const guestSession = sessionStorage.getItem('petcare_guest_session');
+    // Nếu chưa có token đăng nhập và chưa từng chọn tiếp tục với tư cách Khách trong phiên này -> MỞ ĐĂNG NHẬP / ĐĂNG KÝ ĐẦU TIÊN
+    return !token && guestSession !== 'true';
+  });
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [authModalHint, setAuthModalHint] = useState<string>('');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -100,7 +112,17 @@ export const App: React.FC = () => {
 
     setLostPets(storage.getLostPets());
     setPosts(storage.getPosts());
-    setIsOnboarded(storage.isOnboarded());
+
+    // Kiểm tra phiên đăng nhập: Nếu đã có token hoặc đã chọn Guest trong phiên này thì mới áp dụng onboarding
+    const hasToken = !!localStorage.getItem('petcare_access_token');
+    const hasGuestSession = sessionStorage.getItem('petcare_guest_session') === 'true';
+    if (hasToken || hasGuestSession) {
+      setIsOnboarded(storage.isOnboarded());
+    } else {
+      // Phiên đầu tiên: Ưu tiên mở giao diện Đăng nhập / Đăng ký trước
+      setIsAuthModalOpen(true);
+      setIsOnboarded(true);
+    }
 
     // Apply saved theme
     document.documentElement.setAttribute('data-theme', theme);
@@ -118,13 +140,276 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const loadPetGrowthFromBackend = async (petId: string) => {
+    if (!petId || !/^[0-9a-fA-F]{24}$/.test(petId)) return;
+    try {
+      const [wRes, pRes] = await Promise.allSettled([
+        apiClient.getWeightRecords(petId),
+        apiClient.getGrowthPhotos(petId),
+      ]);
+
+      if (wRes.status === 'fulfilled' && wRes.value) {
+        const rawW = Array.isArray((wRes.value as any).data)
+          ? (wRes.value as any).data
+          : Array.isArray(wRes.value)
+          ? wRes.value
+          : [];
+        const backendWeights: WeightRecord[] = rawW.map((item: any) => ({
+          id: (item._id || item.id || '').toString(),
+          petId: (item.petId?._id || item.petId || petId).toString(),
+          date: (item.recordedAt || item.date || item.createdAt || '').split('T')[0],
+          weight: Number(item.weight),
+          note: item.note || item.notes || '',
+        }));
+        if (backendWeights.length > 0) {
+          setWeightRecords(backendWeights);
+          const raw = localStorage.getItem('petcare_weight_records');
+          let allWeights: WeightRecord[] = raw ? JSON.parse(raw) : [];
+          allWeights = allWeights.filter(w => w.petId !== petId).concat(backendWeights);
+          localStorage.setItem('petcare_weight_records', JSON.stringify(allWeights));
+        }
+      }
+
+      if (pRes.status === 'fulfilled' && pRes.value) {
+        const rawP = Array.isArray((pRes.value as any).data)
+          ? (pRes.value as any).data
+          : Array.isArray(pRes.value)
+          ? pRes.value
+          : [];
+        const backendPhotos: PetPhoto[] = rawP.map((item: any) => ({
+          id: (item._id || item.id || '').toString(),
+          petId: (item.petId?._id || item.petId || petId).toString(),
+          date: (item.takenAt || item.date || item.createdAt || '').split('T')[0],
+          photoUrl: item.photoUrl,
+          note: item.note || item.caption || '',
+          weightAtTime: item.weightAtTime,
+        }));
+        if (backendPhotos.length > 0) {
+          setPhotos(backendPhotos);
+          const raw = localStorage.getItem('petcare_photos');
+          let allPhotos: PetPhoto[] = raw ? JSON.parse(raw) : [];
+          allPhotos = allPhotos.filter(p => p.petId !== petId).concat(backendPhotos);
+          localStorage.setItem('petcare_photos', JSON.stringify(allPhotos));
+        }
+      }
+    } catch {
+      // offline fallback
+    }
+  };
+
+  const loadPetHealthRecordsFromBackend = async (petId: string) => {
+    if (!petId || !/^[0-9a-fA-F]{24}$/.test(petId)) return;
+    try {
+      const res = await apiClient.getHealthRecords(petId);
+      if (res && Array.isArray(res.data)) {
+        const typeMap: Record<string, HealthRecordType> = {
+          VACCINE: 'vaccine',
+          CHECKUP: 'checkup',
+          DEWORMING: 'deworming',
+          MEDICATION: 'medication',
+          ALLERGY: 'allergy',
+          SURGERY: 'surgery',
+          LAB_TEST: 'lab',
+          OTHER: 'checkup',
+        };
+
+        const backendRecords: HealthRecord[] = res.data.map((item: any) => ({
+          id: (item._id || item.id).toString(),
+          petId: (item.petId?._id || item.petId || petId).toString(),
+          type: typeMap[item.type] || (item.type?.toLowerCase() === 'lab_test' ? 'lab' : item.type?.toLowerCase()) as HealthRecordType || 'checkup',
+          title: item.title,
+          date: item.date,
+          vetClinic: item.clinic || item.vetClinic,
+          vetDoctor: item.veterinarian || item.vetDoctor,
+          diagnosis: item.diagnosis,
+          prescription: item.prescription,
+          nextDueDate: item.nextFollowUpDate || item.nextDueDate,
+          notes: item.notes,
+          documentUrl: Array.isArray(item.attachments) && item.attachments.length > 0 ? item.attachments[0] : item.documentUrl,
+        }));
+
+        setHealthRecords(prev => {
+          const others = prev.filter(r => r.petId !== petId);
+          const combined = [...backendRecords, ...others];
+          storage.saveHealthRecords(combined);
+          return combined;
+        });
+      }
+    } catch {
+      // offline fallback
+    }
+  };
+
+  const loadRemindersFromBackend = async () => {
+    try {
+      const res = await apiClient.getReminders();
+      if (res && Array.isArray(res.data)) {
+        const typeMap: Record<string, ReminderType> = {
+          VACCINE: 'vaccine',
+          MEDICATION: 'medication',
+          DEWORMING: 'deworming',
+          CHECKUP: 'checkup',
+          GROOMING: 'grooming',
+          CUSTOM: 'other',
+        };
+
+        const backendReminders: Reminder[] = res.data.map((item: any) => {
+          const petIdStr = (typeof item.petId === 'object' && item.petId !== null)
+            ? (item.petId._id || item.petId.id || '').toString()
+            : (item.petId || '').toString();
+
+          return {
+            id: (item._id || item.id).toString(),
+            petId: petIdStr,
+            type: typeMap[item.type] || (item.type?.toLowerCase() as ReminderType) || 'other',
+            title: item.title,
+            date: item.dueAt || item.date,
+            time: item.time || '09:00',
+            repeat: (item.recurrence?.toLowerCase() as RepeatFrequency) || 'none',
+            priority: (item.priority?.toLowerCase() as ReminderPriority) || 'medium',
+            notes: item.description || item.notes,
+            isCompleted: item.status === 'COMPLETED',
+          };
+        });
+
+        if (backendReminders.length > 0) {
+          setReminders(backendReminders);
+          storage.saveReminders(backendReminders);
+        }
+      }
+    } catch {
+      // offline fallback
+    }
+  };
+
+  const loadCommunityPostsFromBackend = async () => {
+    try {
+      const res = await apiClient.getCommunityPosts();
+      const list = Array.isArray(res) ? res : (res?.data || []);
+      if (Array.isArray(list) && list.length > 0) {
+        const currentPosts = storage.getPosts();
+        const mappedPosts: CommunityPost[] = list.map((p: any) => {
+          const postIdStr = (p._id || p.id).toString();
+          const existing = currentPosts.find(loc => loc.id === postIdStr);
+          return {
+            id: postIdStr,
+            userId: p.authorId?._id ? p.authorId._id.toString() : (p.authorId || 'unknown'),
+            authorName: p.authorId?.name || p.authorName || 'Người dùng',
+            authorAvatar: p.authorId?.avatar || p.authorAvatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
+            title: p.title || '',
+            content: p.content || '',
+            category: p.category || 'Kinh nghiệm thực tế',
+            postType: p.postType || 'article',
+            videoUrl: p.videoUrl || undefined,
+            youtubeId: p.youtubeId || undefined,
+            imageUrl: p.imageUrl || (p.images && p.images[0]) || undefined,
+            images: p.images || (p.imageUrl ? [p.imageUrl] : []),
+            tags: p.tags || [],
+            isVerifiedByDoctor: !!p.isVerifiedByDoctor,
+            isPinned: !!p.isPinned,
+            likes: typeof p.likeCount === 'number' ? p.likeCount : (p.likes || 0),
+            isLiked: p.isLiked !== undefined ? !!p.isLiked : (existing?.isLiked || false),
+            commentsCount: typeof p.commentCount === 'number' ? p.commentCount : (p.commentsCount || 0),
+            comments: existing?.comments && existing.comments.length > 0 ? existing.comments : [],
+            bookmarked: !!p.isBookmarked,
+            createdAt: p.createdAt || new Date().toISOString(),
+            updatedAt: p.updatedAt
+          };
+        });
+        setPosts(mappedPosts);
+        storage.savePosts(mappedPosts);
+      }
+    } catch (err: any) {
+      console.warn('Backend load community posts failed, kept local:', err?.message);
+    }
+  };
+
+  const loadLostPetsFromBackend = async () => {
+    try {
+      const res = await apiClient.getLostPets();
+      const list = Array.isArray(res) ? res : (res?.data || []);
+      if (Array.isArray(list) && list.length > 0) {
+        const backendReports: LostPetReport[] = list.map((item: any) => {
+          const statusLower = (item.status || 'lost').toString().toLowerCase() as 'lost' | 'found';
+          return {
+            id: (item._id || item.id).toString(),
+            petName: item.petName || 'Thú cưng',
+            species: (item.species || 'dog') as PetSpecies,
+            breed: item.breed || '',
+            color: item.color || '',
+            gender: (item.gender || 'male') as PetGender,
+            microchip: item.microchip,
+            lastSeenDate: item.lastSeenDate || new Date().toISOString().split('T')[0],
+            lastSeenLocation: item.lastSeenLocation || 'Không xác định',
+            contactPhone: item.contactPhone || '',
+            reward: item.reward,
+            notes: item.notes || item.description,
+            photoUrl: item.photoUrl || 'https://images.unsplash.com/photo-1543466835-00a7907e9de1?auto=format&fit=crop&w=600&q=80',
+            status: statusLower === 'found' ? 'found' : 'lost',
+            createdAt: item.createdAt || new Date().toISOString(),
+          };
+        });
+
+        setLostPets(backendReports);
+        storage.saveLostPets(backendReports);
+      }
+    } catch (err: any) {
+      console.warn('Backend load lost pets failed, kept local:', err?.message);
+    }
+  };
+
   // Update records when active pet changes
   useEffect(() => {
     if (activePetId) {
       setWeightRecords(storage.getWeightRecords(activePetId));
       setPhotos(storage.getPhotos(activePetId));
+      if (user.isLoggedIn) {
+        loadPetGrowthFromBackend(activePetId);
+        loadPetHealthRecordsFromBackend(activePetId);
+        loadRemindersFromBackend();
+      }
     }
-  }, [activePetId]);
+    loadCommunityPostsFromBackend();
+    loadLostPetsFromBackend();
+  }, [activePetId, user.isLoggedIn]);
+
+  // Background Notification Scheduler (Chạy ngầm so sánh thời gian chuẩn Việt Nam GMT+7)
+  useEffect(() => {
+    const checkScheduledReminders = () => {
+      const vnTime = notificationService.getVietnamDateTime();
+      const currentDateVN = vnTime.date; // "YYYY-MM-DD"
+      const currentTimeVN = vnTime.time; // "HH:mm"
+
+      reminders.forEach((r) => {
+        if (r.isCompleted) return;
+
+        // So sánh đúng ngày và đúng giờ theo chuẩn Việt Nam
+        if (r.date === currentDateVN && r.time === currentTimeVN) {
+          const fireKey = `${r.id}_${currentDateVN}_${currentTimeVN}`;
+          if (!notificationService.hasFired(fireKey)) {
+            notificationService.markFired(fireKey);
+
+            const pet = pets.find((p) => p.id === r.petId);
+            const petName = pet ? pet.name : 'Bé cưng';
+
+            // 1. Bắn thông báo thực tế của thiết bị kèm âm thanh chuông
+            notificationService.sendNotification(`⏰ Đến giờ hẹn: ${r.title}`, {
+              body: `🐾 ${petName}: ${r.title} lúc ${r.time} (Giờ VN). ${r.notes ? `Ghi chú: ${r.notes}` : ''}`,
+              tag: `petcare-rem-${r.id}`,
+            });
+
+            // 2. Hiện Toast trên màn hình ứng dụng
+            showToast(`🔔 [Đúng giờ VN] ${petName}: ${r.title} (${r.time})`, 'warning');
+          }
+        }
+      });
+    };
+
+    checkScheduledReminders();
+    const intervalId = setInterval(checkScheduledReminders, 20000);
+
+    return () => clearInterval(intervalId);
+  }, [reminders, pets]);
 
   const showToast = (text: string, type: 'success' | 'warning' | 'info' | 'error' = 'info') => {
     const newToast: ToastMessage = {
@@ -185,32 +470,89 @@ export const App: React.FC = () => {
     setIsAuthModalOpen(true);
   };
 
+  const handleCloseAuthModal = () => {
+    setIsAuthModalOpen(false);
+    // Nếu người dùng chưa đăng nhập thì tự động kích hoạt phiên khách
+    if (!user.isLoggedIn) {
+      sessionStorage.setItem('petcare_guest_session', 'true');
+      if (!storage.isOnboarded()) {
+        setIsOnboarded(false);
+      }
+    }
+  };
+
+  const handleContinueAsGuest = () => {
+    sessionStorage.setItem('petcare_guest_session', 'true');
+    setIsAuthModalOpen(false);
+
+    // Chuyển sang người dùng khách (Guest)
+    const guestUser: UserProfile = {
+      ...storage.getUser(),
+      isLoggedIn: false
+    };
+    setUser(guestUser);
+    storage.saveUser(guestUser);
+
+    // Nạp lại danh sách thú cưng mẫu (mock) cho phiên khách nếu chưa có
+    const localPets = storage.getPets();
+    setPets(localPets);
+    if (localPets.length > 0) {
+      setActivePetId(localPets[0].id);
+      storage.setActivePetId(localPets[0].id);
+    }
+
+    // VÀ LÚC NÀY MỚI KÍCH HOẠT ONBOARDING (Chào mừng đến với PetCare / Thêm thú cưng đầu tiên) nếu chưa hoàn thành
+    if (!storage.isOnboarded()) {
+      setIsOnboarded(false);
+    }
+    showToast('Đang trải nghiệm phiên bản Khách vãng lai 🐾', 'info');
+  };
+
   const handleAuthSuccess = async (loggedUser: UserProfile) => {
-    setUser(loggedUser);
-    storage.saveUser(loggedUser);
+    sessionStorage.setItem('petcare_guest_session', 'true');
+    setIsAuthModalOpen(false);
+    const verifiedUser: UserProfile = {
+      ...loggedUser,
+      isLoggedIn: true
+    };
+    setUser(verifiedUser);
+    storage.saveUser(verifiedUser);
     try {
       const res = await apiClient.getPets();
       if (res && Array.isArray(res.data)) {
-        setPets(res.data);
-        storage.savePets(res.data);
-        const validPetIds = new Set(res.data.map(p => p.id || p._id));
+        const normalizedPets: Pet[] = res.data.map((p: any) => ({
+          ...p,
+          id: (p.id || p._id).toString(),
+        }));
+        setPets(normalizedPets);
+        storage.savePets(normalizedPets);
 
-        if (res.data.length > 0) {
-          handleSelectPet(res.data[0].id || res.data[0]._id);
-          // If the user has real pets, clean up mock reminders from previous demo pets (milo/luna)
-          const allRem = storage.getReminders();
-          const cleanRem = allRem.filter(r => validPetIds.has(r.petId));
-          setReminders(cleanRem);
-          storage.saveReminders(cleanRem);
+        if (normalizedPets.length > 0) {
+          const firstPetId = normalizedPets[0].id;
+          handleSelectPet(firstPetId);
+          storage.setOnboarded(true);
+          setIsOnboarded(true);
+          await Promise.allSettled([
+            loadPetHealthRecordsFromBackend(firstPetId),
+            loadRemindersFromBackend(),
+            loadPetGrowthFromBackend(firstPetId),
+          ]);
         } else {
           setActivePetId('');
           storage.setActivePetId('');
           setReminders([]);
           storage.saveReminders([]);
+          // Tài khoản mới chưa có thú cưng -> Kích hoạt thêm thú cưng đầu tiên
+          if (!storage.isOnboarded()) {
+            setIsOnboarded(false);
+          }
         }
       }
     } catch {
       // If error or empty, keep user session and allow adding pets
+      if (!storage.isOnboarded()) {
+        setIsOnboarded(false);
+      }
     }
   };
 
@@ -220,6 +562,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore
     }
+    sessionStorage.removeItem('petcare_guest_session');
     const guestUser: UserProfile = {
       id: 'guest',
       name: 'Khách (Guest)',
@@ -233,6 +576,7 @@ export const App: React.FC = () => {
     setUser(guestUser);
     storage.saveUser(guestUser);
     showToast('Đã đăng xuất tài khoản thành công', 'info');
+    handleOpenAuthModal('login', 'Vui lòng đăng nhập để tiếp tục sử dụng');
   };
 
   const handleOpenAddPetWithAuth = () => {
@@ -243,10 +587,35 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleCompleteOnboarding = (newPet?: Pet) => {
+  const handleCompleteOnboarding = async (newPet?: Pet) => {
     storage.setOnboarded(true);
     setIsOnboarded(true);
     if (newPet) {
+      if (user.isLoggedIn) {
+        try {
+          const res = await apiClient.createPet({
+            name: newPet.name,
+            species: newPet.species,
+            breed: newPet.breed,
+            gender: newPet.gender,
+            birthDate: newPet.birthDate,
+            weight: newPet.weight,
+            coatColor: newPet.coatColor,
+            avatar: newPet.avatar,
+            microchip: newPet.microchip,
+            isNeutered: newPet.isNeutered,
+            allergies: newPet.allergies,
+            chronicConditions: newPet.chronicConditions,
+            currentMedications: newPet.currentMedications,
+            preferredVet: newPet.preferredVet,
+          });
+          if (res && res.data && (res.data._id || res.data.id)) {
+            newPet.id = (res.data._id || res.data.id).toString();
+          }
+        } catch (err: any) {
+          console.warn('Backend create pet during onboarding failed, kept local:', err?.message);
+        }
+      }
       const updated = [newPet, ...pets];
       setPets(updated);
       storage.savePets(updated);
@@ -325,24 +694,122 @@ export const App: React.FC = () => {
     showToast(`Đã thêm thành công thú cưng ${newPet.name}!`, 'success');
   };
 
+  const handleAddGrowthMilestone = async (milestone: GrowthMilestoneInput) => {
+    if (!activePetId) return;
+
+    const recordDate = milestone.date || new Date().toISOString().split('T')[0];
+
+    // 1. If weight provided: update weight records and active pet weight
+    if (milestone.weight && milestone.weight > 0) {
+      const record: WeightRecord = {
+        id: 'w_' + Date.now(),
+        petId: activePetId,
+        date: recordDate,
+        weight: milestone.weight,
+        note: milestone.note?.trim() || undefined,
+      };
+      storage.addWeightRecord(record);
+      setWeightRecords(storage.getWeightRecords(activePetId));
+      setPets(storage.getPets());
+    }
+
+    // 2. If photo provided: update photos timeline
+    if (milestone.photoUrl) {
+      const photo: PetPhoto = {
+        id: 'photo_' + Date.now(),
+        petId: activePetId,
+        date: recordDate,
+        photoUrl: milestone.photoUrl,
+        note: milestone.note?.trim() || undefined,
+        weightAtTime: milestone.weight,
+      };
+      storage.addPhoto(photo);
+      setPhotos(storage.getPhotos(activePetId));
+    }
+
+    // 3. PERSIST TO DATABASE (MongoDB backend via API) if logged in and pet exists in DB
+    const isPetMongoId = /^[0-9a-fA-F]{24}$/.test(activePetId);
+    if (user.isLoggedIn && isPetMongoId) {
+      try {
+        await apiClient.addGrowthMilestone(activePetId, {
+          weight: milestone.weight,
+          photoUrl: milestone.photoUrl,
+          date: recordDate,
+          note: milestone.note,
+        });
+        await loadPetGrowthFromBackend(activePetId);
+      } catch (err: any) {
+        console.warn('Backend DB sync failed, saved locally:', err.message);
+      }
+    }
+
+    showToast('Đã lưu mốc phát triển thành công vào hồ sơ!', 'success');
+  };
+
   const handleAddWeight = (record: WeightRecord) => {
-    storage.addWeightRecord(record);
-    setWeightRecords(storage.getWeightRecords(record.petId));
-    setPets(storage.getPets());
-    showToast(`Đã ghi cân nặng mới: ${record.weight} kg`, 'success');
+    handleAddGrowthMilestone({
+      weight: record.weight,
+      date: record.date,
+      note: record.note,
+    });
   };
 
   const handleAddPhoto = (photo: PetPhoto) => {
-    storage.addPhoto(photo);
-    setPhotos(storage.getPhotos(photo.petId));
-    showToast('Đã lưu ảnh mới vào dòng thời gian phát triển!', 'success');
+    handleAddGrowthMilestone({
+      photoUrl: photo.photoUrl,
+      date: photo.date,
+      note: photo.note,
+      weight: photo.weightAtTime,
+    });
   };
 
-  const handleAddHealthRecord = (record: HealthRecord) => {
+  const handleAddHealthRecord = async (record: HealthRecord) => {
     storage.saveHealthRecord(record);
     setHealthRecords(storage.getHealthRecords());
 
-    // If nextDueDate is set (e.g. tiêm vaccine mũi tiếp theo, tái khám, tẩy giun), auto create a reminder in Reminders system!
+    // 1. Đồng bộ lên MongoDB Backend nếu người dùng đã đăng nhập và ID thú cưng hợp lệ
+    const isPetMongoId = /^[0-9a-fA-F]{24}$/.test(record.petId);
+    if (user.isLoggedIn && isPetMongoId) {
+      try {
+        const typeMap: Record<string, string> = {
+          vaccine: 'VACCINE',
+          checkup: 'CHECKUP',
+          deworming: 'DEWORMING',
+          medication: 'MEDICATION',
+          allergy: 'ALLERGY',
+          surgery: 'SURGERY',
+          lab: 'LAB_TEST',
+          illness: 'CHECKUP',
+          treatment: 'OTHER',
+        };
+
+        const res = await apiClient.createHealthRecord(record.petId, {
+          type: typeMap[record.type] || 'OTHER',
+          title: record.title,
+          date: record.date,
+          clinic: record.vetClinic,
+          veterinarian: record.vetDoctor,
+          diagnosis: record.diagnosis,
+          prescription: record.prescription,
+          notes: record.notes,
+          nextFollowUpDate: record.nextDueDate,
+          attachments: record.documentUrl ? [record.documentUrl] : [],
+        });
+
+        if (res && res.data && (res.data._id || res.data.id)) {
+          const realId = (res.data._id || res.data.id).toString();
+          const allRecs = storage.getHealthRecords();
+          const updated = allRecs.map(r => r.id === record.id ? { ...r, id: realId } : r);
+          storage.saveHealthRecords(updated);
+          setHealthRecords(updated);
+          await loadPetHealthRecordsFromBackend(record.petId);
+        }
+      } catch (err: any) {
+        console.warn('Backend sync for health record failed, kept local:', err?.message);
+      }
+    }
+
+    // 2. Nếu có ngày hẹn tiếp theo (nextDueDate), tự động tạo lịch nhắc trong hệ thống Reminders & MongoDB!
     if (record.nextDueDate) {
       const reminderTypeMap: Record<string, ReminderType> = {
         vaccine: 'vaccine',
@@ -364,64 +831,293 @@ export const App: React.FC = () => {
         notes: `Tự động tạo từ sổ sức khỏe (${record.vetClinic || 'Phòng khám'})`,
         isCompleted: false
       };
-      storage.saveReminder(autoRem);
-      setReminders(storage.getReminders());
+      await handleAddReminder(autoRem);
     }
 
-    showToast(`Đã thêm bản ghi: ${record.title}`, 'success');
+    showToast(`Đã lưu sổ sức khỏe: ${record.title}`, 'success');
   };
 
-  const handleDeleteHealthRecord = (id: string) => {
+  const handleDeleteHealthRecord = async (id: string) => {
+    const rec = healthRecords.find(r => r.id === id);
     storage.deleteHealthRecord(id);
     setHealthRecords(storage.getHealthRecords());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    const isPetMongoId = rec?.petId && /^[0-9a-fA-F]{24}$/.test(rec.petId);
+
+    if (user.isLoggedIn && rec && isMongoId && isPetMongoId) {
+      try {
+        await apiClient.deleteHealthRecord(rec.petId, id);
+      } catch (err: any) {
+        console.warn('Backend delete health record failed:', err?.message);
+      }
+    }
+
     showToast('Đã xóa bản ghi sức khỏe', 'info');
   };
 
-  const handleToggleReminder = (id: string) => {
+  const handleToggleReminder = async (id: string) => {
+    const rem = reminders.find(r => r.id === id);
     storage.toggleReminder(id);
     setReminders(storage.getReminders());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    if (user.isLoggedIn && rem && isMongoId) {
+      try {
+        if (!rem.isCompleted) {
+          // Hoàn thành nhắc nhở - backend sẽ tự động tính và sinh kỳ tiếp theo nếu là lịch lặp lại
+          await apiClient.completeReminder(id);
+        } else {
+          await apiClient.updateReminder(id, {
+            status: 'PENDING',
+          });
+        }
+        await loadRemindersFromBackend();
+      } catch (err: any) {
+        console.warn('Backend toggle reminder failed:', err?.message);
+      }
+    }
   };
 
-  const handleDeleteReminder = (id: string) => {
+  const handleDeleteReminder = async (id: string) => {
     storage.deleteReminder(id);
     setReminders(storage.getReminders());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    if (user.isLoggedIn && isMongoId) {
+      try {
+        await apiClient.deleteReminder(id);
+      } catch (err: any) {
+        console.warn('Backend delete reminder failed:', err?.message);
+      }
+    }
+
     showToast('Đã xóa nhắc nhở', 'info');
   };
 
-  const handleAddReminder = (reminder: Reminder) => {
+  const handleAddReminder = async (reminder: Reminder) => {
     storage.saveReminder(reminder);
     setReminders(storage.getReminders());
-    showToast('Đã tạo lịch nhắc hẹn thành công', 'success');
+
+    const isPetMongoId = /^[0-9a-fA-F]{24}$/.test(reminder.petId);
+    if (user.isLoggedIn && isPetMongoId) {
+      try {
+        const typeMap: Record<string, string> = {
+          vaccine: 'VACCINE',
+          medication: 'MEDICATION',
+          deworming: 'DEWORMING',
+          checkup: 'CHECKUP',
+          grooming: 'GROOMING',
+          feeding: 'CUSTOM',
+          other: 'CUSTOM',
+        };
+
+        const res = await apiClient.createReminder({
+          petId: reminder.petId,
+          type: typeMap[reminder.type] || 'CUSTOM',
+          title: reminder.title,
+          description: reminder.notes,
+          dueAt: reminder.date,
+          time: reminder.time || '09:00',
+          recurrence: (reminder.repeat || 'none').toUpperCase(),
+          priority: (reminder.priority || 'medium').toUpperCase(),
+          notificationEnabled: true,
+        });
+
+        if (res && res.data && (res.data._id || res.data.id)) {
+          const realId = (res.data._id || res.data.id).toString();
+          const allRems = storage.getReminders();
+          const updated = allRems.map(r => r.id === reminder.id ? { ...r, id: realId } : r);
+          storage.saveReminders(updated);
+          setReminders(updated);
+          await loadRemindersFromBackend();
+        }
+      } catch (err: any) {
+        console.warn('Backend create reminder failed:', err?.message);
+      }
+    }
+
+    showToast('Đã lưu lịch nhắc hẹn thành công', 'success');
   };
 
-  const handleAddLostPet = (report: LostPetReport) => {
+  const handleAddLostPet = async (report: LostPetReport) => {
+    // 1. Lưu local trước để phản hồi tức thì
     storage.addLostPet(report);
     setLostPets(storage.getLostPets());
+
+    // 2. Đồng bộ lên MongoDB Backend
+    try {
+      const res = await apiClient.createLostPet({
+        petName: report.petName,
+        species: report.species || 'dog',
+        breed: report.breed,
+        color: report.color,
+        gender: report.gender || 'male',
+        microchip: report.microchip,
+        lastSeenLocation: report.lastSeenLocation,
+        lastSeenDate: report.lastSeenDate,
+        contactPhone: report.contactPhone,
+        reward: report.reward,
+        notes: report.notes,
+        photoUrl: report.photoUrl,
+        status: report.status === 'found' ? 'FOUND' : 'LOST'
+      });
+
+      if (res && res.data && (res.data._id || res.data.id)) {
+        const realId = (res.data._id || res.data.id).toString();
+        const allReports = storage.getLostPets();
+        const updated = allReports.map(r => r.id === report.id ? { ...r, id: realId } : r);
+        storage.saveLostPets(updated);
+        setLostPets(updated);
+        await loadLostPetsFromBackend();
+      }
+    } catch (err: any) {
+      console.warn('Backend sync for lost pet failed, kept local:', err?.message);
+    }
   };
 
-  const handleToggleLikePost = (id: string) => {
+  const handleDeleteLostPet = async (id: string) => {
+    storage.deleteLostPet(id);
+    setLostPets(storage.getLostPets());
+    showToast('Đã xóa tin báo thành công!', 'info');
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    if (user.isLoggedIn && isMongoId) {
+      try {
+        await apiClient.deleteLostPet(id);
+      } catch (err: any) {
+        console.warn('Backend delete lost pet failed:', err?.message);
+      }
+    }
+  };
+
+  const handleToggleLikePost = async (id: string) => {
+    const postBefore = posts.find(p => p.id === id);
+    const wasLiked = postBefore ? postBefore.isLiked : false;
+
     storage.toggleLikePost(id);
     setPosts(storage.getPosts());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    if (user.isLoggedIn && isMongoId) {
+      try {
+        if (!wasLiked) {
+          await apiClient.likeCommunityPost(id);
+        } else {
+          await apiClient.unlikeCommunityPost(id);
+        }
+      } catch (err: any) {
+        console.warn('Backend toggle like failed:', err?.message);
+      }
+    }
   };
 
-  const handleAddComment = (id: string, text: string) => {
+  const handleAddComment = async (id: string, text: string) => {
     storage.addComment(id, text);
     setPosts(storage.getPosts());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    if (user.isLoggedIn && isMongoId) {
+      try {
+        const res = await apiClient.addCommunityComment(id, text);
+        const commentData = res?.data || res;
+        if (commentData) {
+          const newComment: PostComment = {
+            id: (commentData._id || commentData.id || 'c_' + Date.now()).toString(),
+            author: commentData.authorId?.name || user.name || 'Bạn (Người dùng)',
+            avatar: commentData.authorId?.avatar || user.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=120&q=80',
+            content: commentData.content || text,
+            time: 'Vừa xong',
+          };
+          setPosts(prev => {
+            const updated = prev.map(p => {
+              if (p.id === id) {
+                const existingComments = (p.comments || []).filter(c => c.content !== text || !c.id.startsWith('c_'));
+                return {
+                  ...p,
+                  comments: [...existingComments, newComment],
+                  commentsCount: (p.commentsCount || 0) + 1,
+                };
+              }
+              return p;
+            });
+            storage.savePosts(updated);
+            return updated;
+          });
+        }
+      } catch (err: any) {
+        console.warn('Backend add comment failed:', err?.message);
+      }
+    }
   };
 
-  const handleAddPost = (post: CommunityPost) => {
+  const handleAddPost = async (post: CommunityPost) => {
     storage.savePost(post);
     setPosts(storage.getPosts());
+
+    if (user.isLoggedIn) {
+      try {
+        const res = await apiClient.createCommunityPost({
+          title: post.title,
+          content: post.content,
+          category: post.category,
+          postType: post.postType,
+          videoUrl: post.videoUrl,
+          imageUrl: post.imageUrl,
+          images: post.images || (post.imageUrl ? [post.imageUrl] : []),
+          tags: post.tags,
+        });
+
+        const createdPost = res?.data || res;
+        if (createdPost && (createdPost._id || createdPost.id)) {
+          const realId = (createdPost._id || createdPost.id).toString();
+          const allPosts = storage.getPosts();
+          const updated = allPosts.map(p => p.id === post.id ? { ...p, id: realId } : p);
+          storage.savePosts(updated);
+          setPosts(updated);
+          await loadCommunityPostsFromBackend();
+        }
+      } catch (err: any) {
+        console.warn('Backend create community post failed, kept local:', err?.message);
+      }
+    }
   };
 
-  const handleUpdatePost = (post: CommunityPost) => {
+  const handleUpdatePost = async (post: CommunityPost) => {
     storage.updatePost(post);
     setPosts(storage.getPosts());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(post.id);
+    if (user.isLoggedIn && isMongoId) {
+      try {
+        await apiClient.updateCommunityPost(post.id, {
+          title: post.title,
+          content: post.content,
+          category: post.category,
+          postType: post.postType,
+          videoUrl: post.videoUrl,
+          imageUrl: post.imageUrl,
+          images: post.images,
+          tags: post.tags,
+        });
+      } catch (err: any) {
+        console.warn('Backend update community post failed:', err?.message);
+      }
+    }
   };
 
-  const handleDeletePost = (id: string) => {
+  const handleDeletePost = async (id: string) => {
     storage.deletePost(id);
     setPosts(storage.getPosts());
+
+    const isMongoId = /^[0-9a-fA-F]{24}$/.test(id);
+    if (user.isLoggedIn && isMongoId) {
+      try {
+        await apiClient.deleteCommunityPost(id);
+      } catch (err: any) {
+        console.warn('Backend delete community post failed:', err?.message);
+      }
+    }
   };
 
   const handleResetData = () => {
@@ -572,6 +1268,7 @@ export const App: React.FC = () => {
           <LostPetView
             lostPets={lostPets}
             onAddLostPet={handleAddLostPet}
+            onDeleteLostPet={handleDeleteLostPet}
             onShowToast={showToast}
           />
         )}
@@ -656,19 +1353,20 @@ export const App: React.FC = () => {
         unreadRemindersCount={reminders.filter(r => !r.isCompleted).length}
       />
 
-      {/* Auth Modal (Login & Register) */}
+      {/* Auth Modal (Login & Register) - Xuất hiện đầu tiên khi mở app nếu chưa đăng nhập */}
       <AuthModal
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={handleCloseAuthModal}
         onSuccess={handleAuthSuccess}
         onShowToast={showToast}
         initialMode={authModalMode}
         messageHint={authModalHint}
+        onContinueAsGuest={handleContinueAsGuest}
       />
 
-      {/* Onboarding Modal */}
+      {/* Onboarding Modal - Chỉ mở sau khi đã chọn Guest hoặc hoàn tất Auth và chưa onboard */}
       <OnboardingModal
-        isOpen={!isOnboarded}
+        isOpen={!isOnboarded && !isAuthModalOpen}
         onComplete={handleCompleteOnboarding}
       />
 
@@ -684,18 +1382,14 @@ export const App: React.FC = () => {
         onUpdate={handleUpdatePet}
       />
 
-      <AddWeightModal
-        isOpen={isAddWeightModalOpen}
-        activePet={activePet}
-        onClose={() => setIsAddWeightModalOpen(false)}
-        onAdd={handleAddWeight}
-      />
-
       <AddPhotoModal
-        isOpen={isAddPhotoModalOpen}
+        isOpen={isAddPhotoModalOpen || isAddWeightModalOpen}
         activePet={activePet}
-        onClose={() => setIsAddPhotoModalOpen(false)}
-        onAdd={handleAddPhoto}
+        onClose={() => {
+          setIsAddPhotoModalOpen(false);
+          setIsAddWeightModalOpen(false);
+        }}
+        onAddMilestone={handleAddGrowthMilestone}
       />
 
       <style>{`

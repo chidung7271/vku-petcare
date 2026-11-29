@@ -124,7 +124,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
   };
 
   return (
-    <div className="ai-chat-container animate-fade-in">
+    <div className="ai-chat-container">
       {/* Header Banner */}
       <div className="ai-header-card card">
         <div className="ai-brand-wrap">
@@ -284,7 +284,13 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           display: flex;
           flex-direction: column;
           gap: 12px;
-          min-height: calc(100vh - var(--header-height) - var(--nav-height) - 40px);
+          flex: 1;
+          animation: aiFadeIn 0.25s ease-out;
+        }
+
+        @keyframes aiFadeIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
         }
 
         .ai-header-card {
@@ -362,7 +368,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           flex-direction: column;
           gap: 12px;
           overflow-y: auto;
-          padding-bottom: 140px;
+          padding-bottom: 92px;
         }
 
         .chat-bubble-row {
@@ -557,7 +563,7 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
         /* Input Bar */
         .chat-input-bar {
           position: fixed;
-          bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 6px);
+          bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 18px);
           left: 50%;
           transform: translateX(-50%);
           width: calc(100% - 24px);
@@ -567,16 +573,17 @@ export const AIAssistantView: React.FC<AIAssistantViewProps> = ({
           border-radius: var(--radius-full);
           display: flex;
           align-items: center;
-          padding: 4px 6px 4px 16px;
-          box-shadow: var(--shadow-lg);
-          z-index: 52;
+          padding: 6px 6px 6px 16px;
+          box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+          z-index: 58;
         }
 
         .chat-input {
           flex: 1;
+          min-height: 38px;
           border: none;
           background: transparent;
-          font-size: 0.88rem;
+          font-size: 0.9rem;
           color: var(--text-main);
           outline: none;
         }
