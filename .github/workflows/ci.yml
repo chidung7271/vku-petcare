@@ -90,7 +90,6 @@ jobs:
           node-version: '20'
 
       - name: Deploy Backend to Railway
-        working-directory: PetCareBackend
         env:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -101,6 +100,7 @@ jobs:
 
           if [ -n "${RAILWAY_API_TOKEN:-}" ] || [ -n "${RAILWAY_TOKEN:-}" ]; then
             npm install -g @railway/cli
+            printf ".git/\nPetCareFrontend/\ndocs/\n.github/\nREADME.md\n" > .railwayignore
             railway up --ci \
               --project b6fe1fea-5188-43ae-85f3-9dbe9b7a84cb \
               --environment bc0d3224-6e6c-4790-ba46-d02c809cc6ec \
