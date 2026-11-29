@@ -1,0 +1,100 @@
+name: PetCare CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend-test-and-build:
+    name: Backend Unit Tests & NestJS Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PetCareBackend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'PetCareBackend/package-lock.json'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Jest unit tests (28 tests)
+        run: npx jest --runInBand
+
+      - name: Build NestJS application
+        run: npm run build
+
+  frontend-build:
+    name: Frontend TypeCheck & Vite Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PetCareFrontend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: TypeCheck & Vite production build
+        run: npm run build
+
+  docker-build-verify:
+    name: Verify Multi-stage Backend Dockerfile
+    runs-on: ubuntu-latest
+    needs: [backend-test-and-build, frontend-build]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build PetCare Backend Docker image
+        run: docker build -t petcare-backend:ci ./PetCareBackend
+
+  cloud-cd-deploy:
+    name: Cloud CD Trigger (Railway / Vercel)
+    runs-on: ubuntu-latest
+    needs: [backend-test-and-build, frontend-build, docker-build-verify]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - name: Trigger Cloud Deploy Hooks (if configured)
+        env:
+          RAILWAY_DEPLOY_HOOK: ${{ secrets.RAILWAY_DEPLOY_HOOK }}
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -n "$RAILWAY_DEPLOY_HOOK" ]; then
+            curl -fsS -X POST "$RAILWAY_DEPLOY_HOOK"
+            echo "Triggered Railway CD deployment."
+          else
+            echo "Railway auto-deploy / CLI active (RAILWAY_DEPLOY_HOOK secret optional)."
+          fi
+          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then
+            curl -fsS -X POST "$VERCEL_DEPLOY_HOOK"
+            echo "Triggered Vercel CD deployment."
+          else
+            echo "Vercel auto-deploy / CLI active (VERCEL_DEPLOY_HOOK secret optional)."
+          fi
