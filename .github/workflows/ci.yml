@@ -75,26 +75,52 @@ jobs:
         run: docker build -t petcare-backend:ci ./PetCareBackend
 
   cloud-cd-deploy:
-    name: Cloud CD Trigger (Railway / Vercel)
+    name: Cloud CD Deploy (Railway Backend & Vercel)
     runs-on: ubuntu-latest
     needs: [backend-test-and-build, frontend-build, docker-build-verify]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
 
     steps:
-      - name: Trigger Cloud Deploy Hooks (if configured)
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Deploy Backend to Railway
+        working-directory: PetCareBackend
         env:
+          RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
           RAILWAY_DEPLOY_HOOK: ${{ secrets.RAILWAY_DEPLOY_HOOK }}
+        run: |
+          [ -n "$RAILWAY_API_TOKEN" ] || unset RAILWAY_API_TOKEN
+          [ -n "$RAILWAY_TOKEN" ] || unset RAILWAY_TOKEN
+
+          if [ -n "${RAILWAY_API_TOKEN:-}" ] || [ -n "${RAILWAY_TOKEN:-}" ]; then
+            npm install -g @railway/cli
+            railway up --ci \
+              --project b6fe1fea-5188-43ae-85f3-9dbe9b7a84cb \
+              --environment bc0d3224-6e6c-4790-ba46-d02c809cc6ec \
+              --service 5667fd85-0a22-4036-b984-27ea64a3e166 \
+              -m "GitHub Actions CD: ${GITHUB_SHA::7}"
+            echo "Deployed PetCareBackend to Railway production."
+          elif [ -n "${RAILWAY_DEPLOY_HOOK:-}" ]; then
+            curl -fsS -X POST "$RAILWAY_DEPLOY_HOOK"
+            echo "Triggered Railway deploy hook."
+          else
+            echo "No Railway token/hook configured yet (skipping Railway CLI deploy)."
+          fi
+
+      - name: Verify Vercel Git Integration / Hook
+        env:
           VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
         run: |
-          if [ -n "$RAILWAY_DEPLOY_HOOK" ]; then
-            curl -fsS -X POST "$RAILWAY_DEPLOY_HOOK"
-            echo "Triggered Railway CD deployment."
-          else
-            echo "Railway auto-deploy / CLI active (RAILWAY_DEPLOY_HOOK secret optional)."
-          fi
-          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then
+          if [ -n "${VERCEL_DEPLOY_HOOK:-}" ]; then
             curl -fsS -X POST "$VERCEL_DEPLOY_HOOK"
             echo "Triggered Vercel CD deployment."
           else
-            echo "Vercel auto-deploy / CLI active (VERCEL_DEPLOY_HOOK secret optional)."
+            echo "Vercel Git Integration active on main (PetCareFrontend)."
           fi
